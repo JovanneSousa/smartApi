@@ -1,12 +1,12 @@
 # Estratégia Git: Branches, Commits e Pull Requests — SmartApi (`docs/git-workflow.md`)
 
-Este documento define o fluxo de versionamento do **SmartApi**, alinhado ao ecossistema (`Auth.Api`, `Fin-API` e `FinControl`) e otimizado para colaboração humana e **fluxo AI-First** (commits semânticos, rastreabilidade de prompts/tools e Pull Requests padronizados).
+Este documento define o fluxo de versionamento da **SmartApi**, alinhado ao ecossistema (`Identix / Auth.Api`, `Fin-API` e `FinControl`) e otimizado para colaboração humana e **fluxo AI-First** (commits semânticos e atômicos, rastreabilidade de prompts/tools/contratos e Pull Requests padronizados).
 
 ---
 
 ## 1. Estratégia de Branches
 
-O repositório adota o fluxo com **branch intermediária (`preview`)** para validar integrações com `Auth.Api`, `Fin-API`, Redis, Telegram e Google Gemini antes da promoção para `main`:
+O repositório utiliza uma **branch intermediária (`preview`)** para isolar e homologar alterações (novas `@Tool`s, ajustes de `system.st`, contratos OpenFeign com `Fin-API`/`Auth.Api` e fluxo do Bot Telegram) antes da promoção para `main`:
 
 ```mermaid
 flowchart LR
@@ -16,84 +16,96 @@ flowchart LR
     M -.->|Sync obrigatório pós-merge| P
 ```
 
-### Regras do Fluxo
+### Estrutura e Regras
 1. **`main` (Produção / Estável):**
-   - Reflete a versão estável em produção (deploy automatizado via `Dockerfile` no Render).
-   - **Evitar** commits diretos de código funcional na `main`.
-   - Recebe entregas validadas a partir da `preview` via Pull Request (ou exceções de `hotfix/*` e `docs/*`).
+   - Contém o código consolidado, compilável e estável (deploy via `Dockerfile` no Render).
+   - **Nunca** realizar commits diretos de funcionalidades na `main`.
+   - Recebe merges via Pull Request a partir da `preview` (ou exceções de `hotfix/*` e `docs/*`).
 2. **`preview` (Branch Intermediária de Homologação):**
-   - Concentra novas tools de IA, ajustes de prompt (`system.st`), mudanças no bot do Telegram e contratos OpenFeign antes de irem para produção.
-   - Caso a branch `preview` ainda não exista no remoto ao iniciar um novo ciclo, crie-a a partir da `main` atualizada (`git checkout -b preview && git push -u origin preview`).
+   - Concentra entregas parciais para validação integrada com `Fin-API`, `Identix / Auth.Api`, Redis, Telegram e Google Gemini.
+   - **Importante:** Sempre manter sincronizada com a `main` após releases ou hotfixes para evitar divergência de contratos entre branches.
 3. **Branches de Trabalho (`<tipo>/<descricao-kebab-case>`):**
-   - Devem ser curtas, focadas em uma única entrega e criadas a partir de `preview`:
-     - `feat/` — Nova tool de IA, comando do bot ou endpoint (ex.: `feat/tool-listar-transacoes-periodo`)
-     - `fix/` — Correção de bug (ex.: `fix/propagacao-chat-id-list-categories`)
-     - `refactor/` — Melhoria interna sem alterar contrato externo (ex.: `refactor/extracao-handler-telegram`)
-     - `docs/` — Documentação (`CONTEXT.md`, `README.md`, `docs/*`)
-     - `test/` — Testes unitários ou de integração (`*IT.java`)
-     - `chore/` — Dependências Maven (`pom.xml`), `Dockerfile`, `entrypoint.sh`, `compose.yml`
+   - Devem ser curtas, focadas em um único escopo e criadas a partir da `preview` atualizada:
+     - `feat/` — Nova `@Tool`, fluxo no Telegram, integração com endpoint da `Fin-API` ou endpoint REST (ex.: `feat/wallet-and-card-resolution-tools`)
+     - `fix/` — Correção de bug (ex.: `fix/chat-id-propagation-list-categories`)
+     - `refactor/` — Melhoria interna de arquitetura/código sem quebrar contrato (ex.: `refactor/decouple-domain-from-infra`)
+     - `test/` — Criação ou ampliação de testes unitários ou de integração (`*IT.java`) (ex.: `test/transaction-service-unit-tests`)
+     - `docs/` — Documentação técnica e guia AI-First (ex.: `docs/ai-first-context-and-flows`)
+     - `chore/` — Atualização de `pom.xml`, `Dockerfile`, `entrypoint.sh`, `compose.yml`, CI (ex.: `chore/align-spring-boot-versions`)
      - `hotfix/` — Correção crítica urgente em produção
 
 ### Ciclo de Vida Recomendado
 1. Atualizar a branch base:
    ```powershell
-   git checkout preview # ou main caso esteja criando a preview
+   git checkout preview
    git pull
    ```
 2. Criar a branch de trabalho:
    ```powershell
-   git checkout -b feat/nome-da-funcionalidade
+   git checkout -b feat/nome-da-entrega
    ```
-3. Desenvolver e validar a compilação (`.\mvnw.cmd clean compile`).
-4. Abrir **PR da branch de trabalho -> `preview`**.
-5. Após validação integrada (Telegram Bot / Swagger / Fin-API), abrir **PR de `preview` -> `main`**.
-6. Remover a branch de trabalho após o merge.
+3. Desenvolver, validar compilação (`.\mvnw.cmd clean compile`) e executar testes (`.\mvnw.cmd test` para unitários).
+4. Abrir **PR da branch de trabalho → `preview`**.
+5. Após validação integrada (Telegram Bot / Swagger / `Fin-API` / `Auth.Api`), abrir **PR de consolidação `preview` → `main`**.
+6. Sincronizar `main` com `preview` (caso tenha havido hotfix) e remover a branch de trabalho mergeada.
 
 ---
 
-## 2. Convenção de Mensagens de Commit
+## 2. Convenção de Mensagens de Commit e Commits Atômicos
 
-Adotamos **Conventional Commits** em português, no modo imperativo ou gerúndio consistente, sem ponto final no título:
+Adotamos **Conventional Commits** em português, no modo imperativo ou gerúndio consistente, sem ponto final no título, combinados com a prática obrigatória de **commits atômicos**:
+
+### Regra de Commits Atômicos
+- **Uma responsabilidade coesa por commit:** cada commit deve representar uma única mudança lógica completa (ex.: separar um `fix` de `ThreadLocal`, uma migração de contrato Feign, uma atualização de `system.st` ou de `docs` em commits distintos quando não forem estritamente acoplados).
+- **Estado sempre compilável e testável:** nenhum commit intermediário deve deixar o projeto quebrando `.\mvnw.cmd clean compile` ou testes unitários.
+- **Facilidade de revisão e reversão:** commits pequenos e focados simplificam o code review (humano e por agentes de IA), tornam o `git bisect` confiável e permitem reverter uma alteração isolada (`git revert`) sem desfazer trabalho não relacionado.
 
 ```text
 <tipo>(<escopo>): <descrição curta e objetiva>
 
-[corpo opcional: explica o PORQUÊ da mudança, ajustes no system.st ou contratos Feign]
+[corpo opcional: explica o PORQUÊ da alteração, impactos em system.st, @Tool ou contratos com fin-api/auth]
 
 [rodapé opcional: Breaking changes, Refs #issue]
 ```
 
-> **Evolução do padrão:** O histórico anterior utilizava `<tipo>/ <mensagem>` (ex.: `feat/ adicionando actuator para health no render`, `refactor/ adicionando log detalhado...`). Migrar para `<tipo>(<escopo>): <mensagem>` mantém a simplicidade e padroniza este repositório com `auth` e `fin`.
+> **Evolução do padrão:** O histórico anterior utilizava prefixos com barra (`feat/ ...`, `fix/ ...`, `refactor/ ...`, `code/ ...`). Padronizar novas entregas com `<tipo>(<escopo>): <descrição>` alinha este repositório ao restante do ecossistema (`fin-api`, `auth`, `fin`).
 
 ### Tipos Permitidos
-| Tipo | Quando usar |
+| Tipo | Uso |
 | :--- | :--- |
-| `feat` | Nova tool (`@Tool`), fluxo no Telegram, endpoint REST ou integração |
-| `fix` | Correção de bug (ex.: `ThreadLocal`, Redis TTL, contrato Feign) |
-| `hotfix` | Correção crítica urgente em produção |
-| `refactor` | Reestruturação interna de código sem alterar comportamento externo |
-| `docs` | Atualização de `CONTEXT.md`, `README.md`, `docs/*` |
-| `test` | Adição ou ajuste de testes em `src/test/java` |
-| `chore` | `pom.xml`, `Dockerfile`, `entrypoint.sh`, `application.yml` |
-| `perf` | Otimização de consumo de tokens/prompts, cache Redis ou chamadas HTTP |
+| `feat` | Nova `@Tool`, comando/fluxo no Telegram, endpoint REST ou integração |
+| `fix` | Correção de bug (`ThreadLocal`, Redis TTL, contrato Feign, refresh token) |
+| `hotfix` | Correção urgente diretamente para produção |
+| `refactor` | Reestruturação interna sem alterar comportamento externo |
+| `test` | Adição ou manutenção de testes em `src/test/java` |
+| `docs` | Atualização de `CONTEXT.md` (raiz/camadas), `README.md` ou `docs/*` |
+| `perf` | Otimização de prompts/tokens, cache Redis ou chamadas HTTP |
+| `chore` | `pom.xml`, `Dockerfile`, `entrypoint.sh`, `compose.yml`, CI |
 
 ### Escopos Sugeridos
-`telegram`, `ai`, `prompt`, `tools`, `auth`, `feign`, `redis`, `audio`, `api`, `docker`, `docs`, `tests`
+`telegram`, `ai`, `prompt`, `tools`, `auth`, `feign`, `redis`, `audio`, `api`, `security`, `docker`, `docs`, `tests`
 
 ### Exemplos
 ```text
-feat(tools): implementa tool list-transactions-by-period no TransactionService
-fix(telegram): usa chatId do TelegramContext em listCategories em vez de 1L fixo
-fix(auth): considera refreshToken no Redis ao validar hasVinculedUser
-refactor(prompt): melhora instrucoes de parcelamento no system.st
-docs(context): cria CONTEXT.md, mapeamento de fluxos e guia de branches
-chore(docker): ajusta inicializacao do redis no entrypoint.sh
+fix(tools): utiliza chatId do TelegramContext em listCategories em vez de 1L fixo
+fix(auth): verifica refreshToken no Redis em hasVinculedUser e rotaciona refresh token
+feat(feign): migra IFinanceClient para POST /api/transactions com Idempotency-Key
+refactor(prompt): atualiza system.st para contratos canonicos da fin-api Fase 5
+test(services): adiciona testes unitarios para TransactionService e AuthService
+docs(context): atualiza CONTEXT.md modular, flows.md e diagnostico Fase 5
 ```
 
 ---
 
-## 3. Padrão de Pull Requests (PR)
+## 3. Padrão de Pull Requests (PR) e Critérios de Merge
 
-- **Título da PR de Trabalho (`feat/*` -> `preview`):** Segue o formato do commit principal (ex.: `fix(telegram): corrige propagação do chatId na listagem de categorias`).
-- **Título da PR de Release (`preview` -> `main`):** `release: consolida entregas da preview para main (<resumo>)`.
-- **Descrição:** Utilize o template oficial em [`.github/pull_request_template.md`](../.github/pull_request_template.md), informando impactos em prompts, tools do Spring AI, variáveis de ambiente (`GENAI_KEY`, `FINANCE_URL`, `AUTH_URL`, `TELEGRAM_BOT_TOKEN`) e contratos com `Auth.Api` e `Fin-API`.
+- **Título da PR de Trabalho (`<tipo>/*` → `preview`):** segue o formato do commit principal (ex.: `feat(feign): migra criacao de transacoes para contratos em ingles`).
+- **Título da PR de Release (`preview` → `main`):** `release: consolida entregas para main (<resumo>)`.
+- **Descrição:** utilize sempre o template oficial em [`.github/pull_request_template.md`](../.github/pull_request_template.md).
+
+### Critérios Obrigatórios para Merge
+1. Build Maven verde (`.\mvnw.cmd clean compile`) e testes unitários aprovados sem regressões.
+2. Nenhum segredo, token de bot (`TELEGRAM_BOT_TOKEN`), chave de API (`GENAI_KEY`) ou senha hardcoded no diff.
+3. Contratos HTTP com `Fin-API` e `Identix / Auth.Api` verificados (incluindo envio de `Idempotency-Key` em mutações e ausência de novas chamadas a rotas legadas PT-BR).
+4. Limpeza de `ThreadLocal` (`TelegramContext.clear()` e `ToolResultHolder.clear()`) garantida em blocos `finally` nos pontos de entrada alterados.
+5. Documentação AI-First (`CONTEXT.md` raiz/camadas e `docs/flows.md`) atualizada no mesmo PR quando aplicável.
