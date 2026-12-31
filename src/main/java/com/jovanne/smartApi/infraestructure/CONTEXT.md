@@ -18,12 +18,14 @@ Implementa todos os adaptadores de entrada (HTTP REST e Bot Telegram Long Pollin
   - `POST /transactions/login`: recebe `LoginDTO`, autentica via `AuthService`, retorna `InternalApiResponse<{ token }>`.
   - `POST /transactions/ai` (`multipart/form-data`): recebe `file` + `chatId`, lista categorias, transcreve áudio via `TranscriptionModel`, invoca `ChatClient` (com `system.st` e `transactionService` como `@Tool`), retorna `201 Created` (`InternalAiApiResponse`) ou status de erro (`ErrorResponse`).
 - **`GlobalExceptionHandler` (`@RestControllerAdvice`):**
+  - `InvalidAudioException` → `400 Bad Request` (`ErrorResponse`).
+  - `MaxUploadSizeExceededException` → `413 Payload Too Large` (`ErrorResponse`).
   - `ApiClientException` → retorna o `statusCode` original com `ErrorResponse`.
-  - `Exception` → retorna `500` com `ex.getCause().getMessage()` (ou `ex.getMessage()`) e executa `ex.printStackTrace()` (`GlobalExceptionHandler.java:32`).
+  - `Exception` → retorna `500` com `ex.getCause().getMessage()` (ou `ex.getMessage()`) e executa `ex.printStackTrace()`.
 
 ### 2.2 Entrada Telegram (`infraestructure/telegram/`)
 - **`SmartApiBot`** (`LongPollingUpdateConsumer`): recebe lista de `Update`, define `telegramContext.setChatId(chatId)`, delega para `TelegramMessageHandler.handle(Message)` e limpa `telegramContext` no `finally`.
-- **`TelegramMessageHandler`:** gerencia primeiro acesso (`email:senha` com `system = "fin"`), verificação de token/refresh, download de áudio da Telegram File API (`GetFile` + `UrlResource`), transcrição, chamada ao `ChatClient` e envio de resposta via `OkHttpTelegramClient`.
+- **`TelegramMessageHandler`:** gerencia primeiro acesso (`email:senha` com `system = "fin"`), verificação de token/refresh, download seguro de áudio via `telegramClient.downloadFileAsStream(file)` (validando tamanho `<= 10 MB` antes do download, sem expor `TELEGRAM_BOT_TOKEN` em URLs), transcrição via `IAudioTranscriptionService` (Gemini multimodal), chamada ao `ChatClient` e envio de resposta via `OkHttpTelegramClient`.
 - **`TelegramContext`:** bean singleton com `static final ThreadLocal<Long> CHAT_ID`.
 
 ### 2.3 Clientes HTTP OpenFeign (`infraestructure/http/clients/` e `config/`)
@@ -56,9 +58,8 @@ Implementa todos os adaptadores de entrada (HTTP REST e Bot Telegram Long Pollin
    - `POST /transactions/ai` aceita qualquer `chatId` arbitrário via query/form param sem validar JWT ou ownership (risco de IDOR / abuso de cota do Gemini e lançamento na conta de outro `chatId` já logado no Redis).
    - `POST /transactions/login` retorna o JWT no corpo e vincula credenciais a qualquer `chatId` informado.
 3. **Vazamento de informações sensíveis / logs não estruturados:**
-   - `GlobalExceptionHandler.java:24-32` expõe mensagens internas de exceção (`ex.getCause().getMessage()`) na resposta HTTP 500 e chama `ex.printStackTrace()`.
-   - `TelegramMessageHandler.java:149` constrói `https://api.telegram.org/file/bot<token>/...`; exceções com essa URL podem vazar `TELEGRAM_BOT_TOKEN` em logs.
-   - `TelegramMessageHandler.java:117,136-138` usa `System.out.println` em vez de SLF4J.
+   - `GlobalExceptionHandler.java` expõe mensagens internas de exceção (`ex.getCause().getMessage()`) na resposta HTTP 500 e chama `ex.printStackTrace()`.
+   - `TelegramMessageHandler.java` ainda usa `System.out.println` em `handleText` em vez de SLF4J.
 4. **Sem `X-Correlation-Id` e sem `Idempotency-Key`:** `FinanceClientConfig` injeta apenas `Authorization`, sem propagar `X-Correlation-Id` nem gerar `Idempotency-Key`.
 5. **Segurança no Telegram (`TelegramMessageHandler.java:96-109`):** credenciais (`email:senha`) trafegam em texto puro no histórico do chat do Telegram e a mensagem do usuário não é deletada após o login.
 6. **Divergência Redis Dev vs. Prod:** `compose.yml:4` exige `--requirepass minhaSenha`, mas `application.yml:14` mantém `password` comentado; `entrypoint.sh:6` sobe Redis sem senha dentro do próprio container da aplicação.

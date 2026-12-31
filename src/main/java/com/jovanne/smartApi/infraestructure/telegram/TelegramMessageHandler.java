@@ -2,17 +2,23 @@ package com.jovanne.smartApi.infraestructure.telegram;
 
 import com.jovanne.smartApi.application.dtos.CategoryDTO;
 import com.jovanne.smartApi.application.dtos.LoginDTO;
+import com.jovanne.smartApi.application.services.AudioMediaValidator;
 import com.jovanne.smartApi.application.tool.ToolResultHolder;
 import com.jovanne.smartApi.domain.entities.RennovationResult;
+import com.jovanne.smartApi.domain.exceptions.InvalidAudioException;
+import com.jovanne.smartApi.domain.interfaces.IAudioTranscriptionService;
 import com.jovanne.smartApi.domain.interfaces.IAuthService;
 import com.jovanne.smartApi.domain.interfaces.ITransactionService;
 import com.jovanne.smartApi.infraestructure.data.TokenStore;
-import org.springframework.ai.audio.transcription.TranscriptionModel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.UrlResource;
 import org.springframework.stereotype.Component;
+import org.springframework.util.MimeType;
+import org.springframework.util.MimeTypeUtils;
 import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
 import org.telegram.telegrambots.meta.api.methods.GetFile;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
@@ -21,17 +27,21 @@ import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.meta.generics.TelegramClient;
 
 import java.io.IOException;
-import java.nio.charset.Charset;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
 @Component
 public class TelegramMessageHandler {
-    private final String token;
+    private static final Logger log = LoggerFactory.getLogger(TelegramMessageHandler.class);
+    private static final MimeType DEFAULT_VOICE_MIME_TYPE = MimeTypeUtils.parseMimeType("audio/ogg");
+
     private final TelegramContext telegramContext;
     private final ToolResultHolder holderResult;
     private final ChatClient chatClient;
-    private final TranscriptionModel transcriptionModel;
+    private final IAudioTranscriptionService audioTranscriptionService;
+    private final AudioMediaValidator audioMediaValidator;
     private final IAuthService authService;
     private final TokenStore tokenStore;
     private final ITransactionService transactionService;
@@ -46,18 +56,19 @@ public class TelegramMessageHandler {
             TokenStore tokenStore,
             ToolResultHolder holderResult,
             ChatClient.Builder builder,
-            TranscriptionModel transcriptionModel) throws IOException {
+            IAudioTranscriptionService audioTranscriptionService,
+            AudioMediaValidator audioMediaValidator) throws IOException {
         this.telegramContext = telegramContext;
         this.authService = authService;
         this.tokenStore = tokenStore;
         this.holderResult = holderResult;
-        this.transcriptionModel = transcriptionModel;
+        this.audioTranscriptionService = audioTranscriptionService;
+        this.audioMediaValidator = audioMediaValidator;
         this.transactionService = transactionService;
-        this.token = token;
         this.telegramClient = new OkHttpTelegramClient(token);
-        this.chatClient = builder
+        this.chatClient = builder.clone()
                 .defaultTools(transactionService)
-                .defaultSystem(systemPrompt.getContentAsString(Charset.defaultCharset()))
+                .defaultSystem(systemPrompt.getContentAsString(StandardCharsets.UTF_8))
                 .build();
     }
 
@@ -144,19 +155,63 @@ public class TelegramMessageHandler {
 
     private void handleVoice(Long chatId, Message message) {
         try {
-            var fileId = message.getVoice().getFileId();
-            var file = telegramClient.execute(GetFile.builder().fileId(fileId).build());
-            var fileUrl = "https://api.telegram.org/file/bot"
-                    + token + "/" + file.getFilePath();
+            var voice = message.getVoice();
+            audioMediaValidator.validateDeclaredSize(voice.getFileSize());
 
-            var resource = new UrlResource(fileUrl);
-            var userMessage = transcriptionModel.transcribe(resource);
+            var file = telegramClient.execute(GetFile.builder().fileId(voice.getFileId()).build());
+            audioMediaValidator.validateDeclaredSize(file.getFileSize());
+
+            byte[] audioBytes;
+            long maxBytes = audioMediaValidator.getMaxSizeBytes();
+            try (InputStream stream = telegramClient.downloadFileAsStream(file)) {
+                audioBytes = stream.readNBytes((int) Math.min(maxBytes + 1, Integer.MAX_VALUE));
+            }
+
+            if (audioBytes.length > maxBytes) {
+                throw new InvalidAudioException("Áudio muito grande. O limite máximo é de 10 MB.");
+            }
+
+            String filename = extractFileName(file.getFilePath(), "voice.ogg");
+            Resource resource = new ByteArrayResource(audioBytes) {
+                @Override
+                public String getFilename() {
+                    return filename;
+                }
+            };
+
+            MimeType mimeType = parseMimeTypeOrDefault(voice.getMimeType(), DEFAULT_VOICE_MIME_TYPE);
+            var userMessage = audioTranscriptionService.transcribe(resource, mimeType);
 
             handleText(chatId, userMessage);
 
+        } catch (InvalidAudioException ex) {
+            log.warn("Áudio inválido recebido no Telegram (chatId={}): {}", chatId, ex.getMessage());
+            sendMessage(chatId, ex.getMessage());
         } catch (Exception ex) {
+            log.error("Erro ao processar áudio no Telegram (chatId={}): {}", chatId, ex.getMessage());
             sendMessage(chatId, "Erro ao processar o áudio. Tente novamente.");
         }
+    }
+
+    private MimeType parseMimeTypeOrDefault(String rawMimeType, MimeType fallback) {
+        if (rawMimeType == null || rawMimeType.isBlank()) {
+            return fallback;
+        }
+        try {
+            return MimeTypeUtils.parseMimeType(rawMimeType);
+        } catch (IllegalArgumentException _) {
+            return fallback;
+        }
+    }
+
+    private String extractFileName(String filePath, String fallback) {
+        if (filePath == null || filePath.isBlank()) {
+            return fallback;
+        }
+        int lastSlash = filePath.lastIndexOf('/');
+        return lastSlash >= 0 && lastSlash < filePath.length() - 1
+                ? filePath.substring(lastSlash + 1)
+                : filePath;
     }
 
     private void sendMessage(Long chatId, String text) {

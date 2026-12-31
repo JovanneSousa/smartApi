@@ -18,15 +18,16 @@ spring:
 #      ddl-auto: update
   application:
     name: smartApi
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
   ai:
     google:
-      model:
-        transcription: genai
-        audio:
-          speech: genai
       genai:
         chat:
           options:
+            model: ${GENAI_MODEL:gemini-2.5-flash}
             temperature: 0.8
             response-format:
               type: TEXT
@@ -37,9 +38,11 @@ management:
       exposure:
         include: health
 api:
-  scriptPath: C:/dev/backend/python/transcription/transcribe.py
+  audio:
+    transcription-model: ${GENAI_TRANSCRIPTION_MODEL:gemini-2.5-flash}
+    max-size-bytes: 10485760
   financeira:
-    url:  ${FINANCE_URL}
+    url: ${FINANCE_URL}
   auth:
     url: ${AUTH_URL}
 telegram:

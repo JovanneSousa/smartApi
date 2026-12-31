@@ -10,8 +10,8 @@ Este documento mapeia todos os fluxos **reais** implementados hoje na **SmartApi
 flowchart LR
     TG["Usuário no Telegram<br/>(Texto / Voz)"] <-->|"Long Polling + Bot API"| Bot["SmartApiBot<br/>TelegramMessageHandler"]
     REST["Cliente HTTP<br/>(/transactions/*)"] <--> Ctrl["TransactionController"]
-    Bot -->|"Voz (.ogg)"| TGFile["Telegram File API<br/>(GetFile + UrlResource)"]
-    TGFile --> Py["AudioTranscriber<br/>(python + faster-whisper)"]
+    Bot -->|"Voz (.ogg)"| TGFile["Telegram File API<br/>(GetFile + downloadFileAsStream)"]
+    TGFile --> Py["AudioTranscriber<br/>(Google Gemini Multimodal, temp=0.0)"]
     Ctrl -->|"Áudio (MultipartFile)"| Py
     Bot --> AI["Spring AI ChatClient<br/>(Google Gemini GenAI)"]
     Ctrl --> AI
@@ -38,8 +38,8 @@ sequenceDiagram
     participant Ctx as TelegramContext & ToolResultHolder
     participant Auth as AuthService / TokenStore (Redis)
     participant TG as Telegram Bot API
-    participant Py as AudioTranscriber (Python)
-    participant AI as ChatClient (Gemini)
+    participant Py as AudioTranscriber (Gemini Multimodal)
+    participant AI as ChatClient (Gemini + @Tools)
     participant Svc as TransactionService (IFinanceClient)
 
     U->>Bot: Envia mensagem (Texto ou Voz)
@@ -57,10 +57,9 @@ sequenceDiagram
     else Usuário autenticado
         Note over Bot,Auth: Bloco !tokenStore.hasToken(chatId) -> refreshToken(chatId)<br/>(TelegramMessageHandler.java:75-81) atualmente inalcançável<br/>porque hasVinculedUser() também checa apenas hasToken()
         opt Mensagem é áudio (message.hasVoice())
-            Bot->>TG: GetFile(fileId) -> filePath
-            Bot->>TG: GET https://api.telegram.org/file/bot<token>/<filePath>
-            Bot->>Py: transcribe(UrlResource) -> copia .m4a temp -> python transcribe.py
-            Py-->>Bot: Texto transcrito (stdout UTF-8)
+            Bot->>TG: Valida fileSize <= 10MB -> GetFile(fileId) -> downloadFileAsStream
+            Bot->>Py: transcribe(ByteArrayResource, audio/ogg) [Gemini multimodal, temp=0.0]
+            Py-->>Bot: Texto transcrito (PT-BR)
         end
         Bot->>Svc: listCategories() [ATENÇÃO: hoje fixa chatId = 1L em TransactionService.java:80]
         Svc-->>Bot: Lista de CategoryDTO formatada ("id - name, ...")
@@ -183,7 +182,7 @@ flowchart TD
 | **`Fin-API`** | `GET ${api.financeira.url}/api/transacoes/periodo` | `IFinanceClient.java:31-32` *(não chamado em runtime)* | `Authorization: Bearer <jwt>` | Nenhum *(faltam query params `startDate`/`endDate`)* | `List<TransactionResponse>` *(sem wrapper `ExternalApiResponse` — quebraria na deserialização)* | **Deprecado (Fase 5)** → migrar para `GET /api/transactions/period` |
 | **`Fin-API`** | `GET ${api.financeira.url}/api/categories` | `IFinanceClient.java:34-35` (`TransactionService.java:82`) | `Authorization: Bearer <jwt>` | — | `ExternalApiResponse<List<CategoryDTO>>` (`id`, `name`) | **Canônico EN** (compatível; manter campos em inglês) |
 | **Telegram Bots API** | Long Polling (`getUpdates`) | `TelegramConfig.java:25` (`SmartApiBot.java:10`) | Bot Token (`${telegram.bot.token}`) via SDK `telegrambots 10.0.0` | SDK `TelegramBotsLongPollingApplication` | `List<Update>` | Ativo |
-| **Telegram Bots API** | `GetFile` + `GET https://api.telegram.org/file/bot<token>/<filePath>` | `TelegramMessageHandler.java:147-151` | Bot Token na URL (`OkHttpTelegramClient` + `UrlResource`) | `fileId` (voice) | Stream binário de áudio (`.ogg`) | Ativo *(atenção: token na URL pode vazar em stack traces)* |
+| **Telegram Bots API** | `GetFile` + `downloadFileAsStream` | `TelegramMessageHandler.java` | Bot Token via SDK `OkHttpTelegramClient` (sem token em URL) | `fileId` (voice) | Stream binário de áudio (`.ogg`, `<= 10 MB`) | Ativo |
 | **Telegram Bots API** | `SendMessage` | `TelegramMessageHandler.java:162-165` | Bot Token via `OkHttpTelegramClient` | `SendMessage(chatId, text)` | `Message` | Ativo |
 | **Google Gemini API** | Chat Completion / Tool Calling (`spring-ai-starter-model-google-genai`) | `ChatClient` (`TransactionController.java:62`, `TelegramMessageHandler.java:119`) | API Key (`${GENAI_KEY}`) | Prompt (`system.st` + texto do usuário + schemas `@Tool`) | Texto + chamadas de `@Tool` | Ativo |
 

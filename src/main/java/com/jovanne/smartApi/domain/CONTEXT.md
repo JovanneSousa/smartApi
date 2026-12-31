@@ -31,9 +31,11 @@ Agrupa os modelos centrais do domínio (`entities`), os contratos de serviço (`
 | `IAuthService` | `AuthService` | `executeLogin(LoginDTO)`, `refreshToken(Long)`, `hasVinculedUser(Long)`. |
 | `ITokenService` | `TokenStore` | Contrato Redis (`saveToken`, `saveRefreshToken`, `getToken`, `getRefreshTokenByChatId`, `hasToken`, `deleteAll`). **Nota:** consumidores injetam `TokenStore` concreto em vez da interface. |
 | `ITransactionService` | `TransactionService` | `registerTransaction(TransactionAiDTO)`, `listTransactionsByPeriod()`, `listCategories()`. |
+| `IAudioTranscriptionService` | `AudioTranscriber` | `transcribe(Resource, MimeType)` e `transcribe(Resource)` para transcrição multimodal de áudio. |
 
-### 2.3 `domain/exceptions/apiExceptions/`
-- `ApiClientException` (base, `RuntimeException` com `statusCode` e `ApiErrorResponse`).
+### 2.3 `domain/exceptions/`
+- `InvalidAudioException`: exceção de domínio para áudios vazios, acima do limite (10 MB) ou com formato/MIME type não suportado (mapeada para `400 Bad Request` no REST e mensagem amigável no Telegram).
+- `apiExceptions/ApiClientException` (base, `RuntimeException` com `statusCode` e `ApiErrorResponse`).
 - Especializações lançadas pelo `ApiErroDecoder`: `ApiBadRequestException` (400), `ApiUnauthorizedException` (401), `ApiForbbidenException` (403 — grafia com dois `b`), `ApiNotFoundException` (404), `ApiServerErrorException` (500).
 
 ---

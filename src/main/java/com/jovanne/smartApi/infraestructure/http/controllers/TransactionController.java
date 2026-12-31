@@ -3,23 +3,25 @@ package com.jovanne.smartApi.infraestructure.http.controllers;
 import com.jovanne.smartApi.application.dtos.CategoryDTO;
 import com.jovanne.smartApi.application.dtos.LoginDTO;
 import com.jovanne.smartApi.application.tool.ToolResultHolder;
+import com.jovanne.smartApi.domain.interfaces.IAudioTranscriptionService;
 import com.jovanne.smartApi.domain.interfaces.IAuthService;
 import com.jovanne.smartApi.domain.interfaces.ITransactionService;
 import com.jovanne.smartApi.infraestructure.http.response.internal.ErrorResponse;
 import com.jovanne.smartApi.infraestructure.http.response.internal.InternalAiApiResponse;
 import com.jovanne.smartApi.infraestructure.http.response.internal.InternalApiResponse;
 import com.jovanne.smartApi.infraestructure.data.TokenStore;
-import org.springframework.ai.audio.transcription.TranscriptionModel;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.http.*;
+import org.springframework.util.MimeType;
+import org.springframework.util.MimeTypeUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
@@ -28,13 +30,13 @@ import java.util.HashMap;
 @RequestMapping("/transactions")
 public class TransactionController {
     private final ChatClient chatClient;
-    private final TranscriptionModel transcriptionModel;
+    private final IAudioTranscriptionService audioTranscriptionService;
     private final ToolResultHolder holder;
     private final TokenStore tokenStore;
     private final ITransactionService transactionService;
     private final IAuthService authService;
     public TransactionController(
-            TranscriptionModel transcriptionModel,
+            IAudioTranscriptionService audioTranscriptionService,
             ToolResultHolder holder,
             TokenStore tokenStore,
             IAuthService authService,
@@ -46,10 +48,10 @@ public class TransactionController {
         this.authService = authService;
         this.holder = holder;
         this.tokenStore = tokenStore;
-        this.transcriptionModel = transcriptionModel;
-        this.chatClient = builder
+        this.audioTranscriptionService = audioTranscriptionService;
+        this.chatClient = builder.clone()
                 .defaultTools(transactionService)
-                .defaultSystem(systemPrompt.getContentAsString(Charset.defaultCharset()))
+                .defaultSystem(systemPrompt.getContentAsString(StandardCharsets.UTF_8))
                 .build();
     }
 
@@ -57,8 +59,9 @@ public class TransactionController {
     ResponseEntity<?> createTransaction(@RequestParam("file") MultipartFile file, @RequestParam Long chatId) {
         var categories = transactionService.listCategories();
         String currentDateTime = LocalDateTime.now().format(DateTimeFormatter.ISO_DATE_TIME);
-        var resoure = file.getResource();
-        var userMessage = transcriptionModel.transcribe(resoure);
+        var resource = file.getResource();
+        MimeType mimeType = parseContentType(file.getContentType());
+        var userMessage = audioTranscriptionService.transcribe(resource, mimeType);
 
         var result = chatClient.prompt()
                 .system(s -> s
@@ -93,5 +96,16 @@ public class TransactionController {
                                 token
                         )
                 );
+    }
+
+    private MimeType parseContentType(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return null;
+        }
+        try {
+            return MimeTypeUtils.parseMimeType(contentType);
+        } catch (IllegalArgumentException _) {
+            return null;
+        }
     }
 }

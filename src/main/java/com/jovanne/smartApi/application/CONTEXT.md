@@ -19,7 +19,8 @@ Contém os serviços de aplicação (`AuthService`, `TransactionService`, `Audio
 | :--- | :--- | :--- | :--- |
 | `TransactionService` | `ITransactionService` | `register-transactions`, `list-transactions-by-period` *(não implementada)* | Converte `TransactionAiDTO` → `TransactionRequest`, chama `IFinanceClient.createTransaction` com `executeWithRetry` (retry 401), grava `ToolResult` em `ToolResultHolder`. Lista categorias via `IFinanceClient.getCategories`. |
 | `AuthService` | `IAuthService` | `execute-login` *(chamada diretamente por REST/Telegram, não registrada no `ChatClient`)* | Chama `IAuthClient.executeLogin` e `IAuthClient.refreshToken`, persiste tokens no Redis (`TokenStore`) e verifica sessão (`hasVinculedUser`). |
-| `AudioTranscriber` | `TranscriptionModel` (Spring AI) | — | Salva áudio em arquivo temporário `.m4a`, executa `ProcessBuilder("python", scriptPath, tempFile)` (script `faster-whisper`) e remove o temporário em `finally`. `call(...)` lança `UnsupportedOperationException`. |
+| `AudioTranscriber` | `IAudioTranscriptionService`, `TranscriptionModel` (Spring AI) | — | Valida áudio via `AudioMediaValidator` e transcreve nativamente em PT-BR usando Google Gemini multimodal (`ChatClient` dedicado sem `@Tool`s, `temperature = 0.0`, `prompts/transcription.st`). |
+| `AudioMediaValidator` | — | — | Valida tamanho (`<= 10 MB`), conteúdo não vazio e normaliza whitelist de MIME types (`audio/ogg`, `audio/mp4`, `audio/mpeg`, `audio/wav`, `audio/aac`, `audio/flac`) com fallback por extensão. |
 
 ### 2.2 DTOs (`application/dtos/`) e Tool State (`application/tool/`)
 - `TransactionAiDTO`: schema recebido do Gemini (`type`, `titulo`, `valor`, `categoriaId`, `dataMovimentacao`, `isRecurring`, `parcelas`, `parcelaAtual`).
@@ -31,6 +32,7 @@ Contém os serviços de aplicação (`AuthService`, `TransactionService`, `Audio
 
 ### 2.3 Prompts (`src/main/resources/prompts/`)
 - `system.st`: System Prompt principal injetado em `TransactionController` e `TelegramMessageHandler` com placeholders `{currentDateTime}` e `{categories}`.
+- `transcription.st`: System Prompt curto e determinístico (`temperature = 0.0`) usado pelo `AudioTranscriber` para transcrição fiel em PT-BR.
 - `backup.st`: prompt antigo não referenciado.
 
 ---
@@ -41,5 +43,4 @@ Contém os serviços de aplicação (`AuthService`, `TransactionService`, `Audio
 2. **`hasVinculedUser` checa apenas o Access Token (`AuthService.java:51-53`):** chama `tokenStore.hasToken(chatId)` (TTL 15 min) em vez de considerar `refreshToken:<chatId>` (TTL 8 dias), impedindo o fluxo de refresh automático no Telegram após 15 minutos de inatividade.
 3. **Contrato incompatível no `refreshToken` (`AuthService.java:46`):** espera `response.data().token()` como `String` (`RefreshTokenResponse`), mas `Auth.Api` retorna objeto `Token` (igual ao `/login`) e também rotaciona o `refreshToken` (que não é salvo novamente no Redis).
 4. **Tool não implementada exposta ao LLM (`TransactionService.java:74-77`):** `list-transactions-by-period` lança `UnsupportedOperationException`.
-5. **Dependência externa de Python no `AudioTranscriber` (`AudioTranscriber.java:47-51`):** depende de `python` + `faster_whisper` + caminho Windows em `application.yml:39` (`C:/dev/backend/python/transcription/transcribe.py`), incompatível com o `Dockerfile` Linux atual. Além disso, `stderr` do processo não é lido/drenado (risco de deadlock de buffer se `faster-whisper` emitir warnings extensos).
-6. **Sem `Idempotency-Key`:** `registerTransaction` não gera nem envia chave de idempotência ao `IFinanceClient`.
+5. **Sem `Idempotency-Key`:** `registerTransaction` não gera nem envia chave de idempotência ao `IFinanceClient`.
