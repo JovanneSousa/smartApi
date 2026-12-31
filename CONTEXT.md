@@ -13,8 +13,7 @@ A **SmartApi** é o assistente financeiro inteligente do ecossistema, construíd
 - **`Fin-API` (.NET 10):** Consulta de categorias (`GET api/categories`) e criação de transações (`POST api/transacoes/novo` — rota legada da Fase 5), via OpenFeign (`IFinanceClient` + interceptor JWT).
 - **Redis (`TokenStore`):** Cache de sessão por `chatId` (`token:<chatId>` TTL 15m; `refreshToken:<chatId>` TTL 8d).
 - **Telegram Bots API (`telegrambots` 10.0.0):** Long Polling (`SmartApiBot`) e envio/download de mensagens e voz (`OkHttpTelegramClient` em `TelegramMessageHandler`).
-- **Google Gemini (`spring-ai-starter-model-google-genai` 2.0.0-M8):** Processamento de linguagem natural e **Tool Calling** (`@Tool`) via `ChatClient` usando `src/main/resources/prompts/system.st`.
-- **Transcrição de Áudio (`AudioTranscriber`):** Implementação customizada de `TranscriptionModel` que invoca `python` + `faster-whisper` (`api.scriptPath`).
+- **Google Gemini (`spring-ai-starter-model-google-genai` 2.0.0-M8):** Transcrição nativa multimodal de áudio (`AudioTranscriber` com `temperature: 0.0`, sem `@Tool`s) e processamento de linguagem natural com **Tool Calling** (`@Tool`) via `ChatClient` usando `src/main/resources/prompts/system.st`.
 
 ---
 
@@ -94,11 +93,13 @@ flowchart LR
 | Variável / Propriedade | Descrição | Onde é usada |
 | :--- | :--- | :--- |
 | `GENAI_KEY` | Chave de API do Google Gemini (`spring.ai.google.genai.api-key`) | `ChatClient` (Spring AI) |
+| `GENAI_MODEL` | Modelo padrão do chat/tools (default: `gemini-2.5-flash`) | `application.yml` |
+| `GENAI_TRANSCRIPTION_MODEL` | Modelo dedicado para transcrição multimodal (default: `gemini-2.5-flash`) | `AudioTranscriber` |
+| `api.audio.max-size-bytes` | Limite máximo de tamanho de áudio em bytes (default: `10485760` = 10 MB) | `AudioMediaValidator` / `TelegramMessageHandler` |
 | `FINANCE_URL` | Base URL da `Fin-API` (`api.financeira.url`) | `IFinanceClient` |
 | `AUTH_URL` | Base URL da `Identix / Auth.Api` (`api.auth.url`) | `IAuthClient` |
 | `TELEGRAM_BOT_TOKEN` | Token do Bot no BotFather (`telegram.bot.token`) | `TelegramConfig` e `TelegramMessageHandler` |
 | `TELEGRAM_BOT_USERNAME` | Username do Bot (`telegram.bot.username`) | `application.yml` |
-| `api.scriptPath` | Caminho do script Python de transcrição (padrão local hardcoded: `C:/dev/backend/python/transcription/transcribe.py`) | `AudioTranscriber` |
 | `spring.data.redis.host` / `port` | Host (`localhost`) e porta (`6379`) do Redis (`password` comentado) | `TokenStore` |
 
 ---
